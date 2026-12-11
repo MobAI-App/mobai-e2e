@@ -287,8 +287,10 @@ export class HostClient {
 
   // --- input ---
 
-  tap(device: string, at: Point, signal?: AbortSignal): Promise<void> {
-    return this.post(`/devices/${enc(device)}/tap`, rounded(at), signal, 'tap');
+  /** `holdMs` keeps the touch down that long; without it the host taps as briefly as it can. */
+  tap(device: string, at: Point, signal?: AbortSignal, holdMs?: number): Promise<void> {
+    const body = holdMs === undefined ? rounded(at) : { ...rounded(at), holdDuration: holdMs };
+    return this.post(`/devices/${enc(device)}/tap`, body, signal, 'tap');
   }
 
   doubleTap(device: string, at: Point, signal?: AbortSignal): Promise<void> {

@@ -22,6 +22,8 @@ interface Call {
 
 const calls: Call[] = [];
 let screen: HostSnapshot;
+/** What the host answers a clear of app state: a simulator clears, an iPhone refuses with 501. */
+let clearStatus = 200;
 
 function route(method: string, url: string, body: unknown): { status: number; json: unknown } {
   const { pathname } = new URL(url);
@@ -31,6 +33,7 @@ function route(method: string, url: string, body: unknown): { status: number; js
     return { status: 200, json: [{ id: 'SIM-1', name: 'iPhone 17', platform: 'ios', osVersion: '27.0', virtual: true, connectionState: 'ready' }] };
   }
   if (pathname.endsWith('/e2e/snapshot')) return { status: 200, json: screen };
+  if (pathname.endsWith('/e2e/clear-app-state')) return { status: clearStatus, json: clearStatus === 200 ? { success: true } : { error: 'clearing app state is not supported on this device' } };
   if (pathname.endsWith('/screenshot')) return { status: 200, json: { data: '', format: 'png' } };
   if (pathname.endsWith('/e2e/recording/start')) return { status: 501, json: { error: 'this device cannot be recorded' } };
   if (pathname.endsWith('/e2e/select-wheel')) {
@@ -118,6 +121,7 @@ afterAll(() => {
 
 beforeEach(async () => {
   calls.length = 0;
+  clearStatus = 200;
   screen = okScreen(false);
   await engine.endAttempt!({ signal: new AbortController().signal, timeoutMs: 1000 });
   await startAttempt(engine);
@@ -188,10 +192,16 @@ describe('mobai engine', () => {
   it('checks a switch through its inner control and skips one already in that state', async () => {
     const [toggle] = await engine.locate!({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'switch', exact: true } } }, operation());
     await engine.perform!(toggle!.ref, { kind: 'check' }, operation());
-    expect(calls.find((c) => c.path.endsWith('/tap'))?.body).toEqual({ x: 355, y: 320 });
+    expect(calls.find((c) => c.path.endsWith('/tap'))?.body).toEqual({ x: 355, y: 320, holdDuration: 50 });
     calls.length = 0;
     await engine.perform!(toggle!.ref, { kind: 'uncheck' }, operation());
     expect(calls.some((c) => c.path.endsWith('/tap'))).toBe(false);
+  });
+
+  it('holds a tap on a switch long enough for it to flip', async () => {
+    const [toggle] = await engine.locate!({ kind: 'query', query: { kind: 'role', value: { kind: 'string', value: 'switch', exact: true } } }, operation());
+    await engine.perform!(toggle!.ref, { kind: 'tap' }, operation());
+    expect(calls.find((c) => c.path.endsWith('/tap'))?.body).toEqual({ x: 355, y: 320, holdDuration: 50 });
   });
 
   it('scrolls the screen on a root swipe with the DSL drag that stops, twice', async () => {
@@ -246,6 +256,18 @@ describe('mobai engine', () => {
     await engine.session!.restart!(operation());
     expect(calls.map((c) => path.basename(c.path))).toEqual(['kill-app', 'launch-app']);
     expect(calls[1]?.body).toEqual({ bundleId: 'com.example.app', noWait: true });
+  });
+
+  it('clears an iOS simulator app in place, without reinstalling it', async () => {
+    await engine.session!.reset!(operation());
+    expect(calls.map((c) => path.basename(c.path))).toEqual(['clear-app-state', 'kill-app', 'launch-app']);
+    expect(calls[0]?.body).toEqual({ bundleId: 'com.example.app' });
+  });
+
+  it('says an iPhone needs the build to clear an app when the host cannot', async () => {
+    clearStatus = 501;
+    await expect(engine.session!.reset!(operation())).rejects.toMatchObject({ code: 'UNSUPPORTED_CAPABILITY', message: expect.stringMatching(/appPath/) });
+    expect(calls.some((c) => c.method === 'DELETE' || c.path.endsWith('/install-app'))).toBe(false);
   });
 
   it('acts at bare points', async () => {

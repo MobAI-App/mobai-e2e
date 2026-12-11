@@ -49,10 +49,16 @@ import { cancelled, invalidState, message, notActionable, sanitizeFilename, unsu
 import { ensureHost, resolveBaseUrl, resolveLocalApiToken } from './host.ts';
 import { captureDeviceLogs, deviceLogOptions, type DeviceLogOptions, type LogCapture } from './logs.ts';
 import { centreOf, isWithin, projectSnapshot, ROOT_ID, screenRoot, type ProjectedNode, type ProjectedSnapshot } from './nodes.ts';
-import { DEFAULT_LONG_PRESS_MS, DEFAULT_SETTLE_MS, DEFAULT_TRANSITION_MS, MOBAI_OPTION_KEYS, type MobaiOptions } from './options.ts';
+import { DEFAULT_LONG_PRESS_MS, DEFAULT_SETTLE_MS, DEFAULT_TRANSITION_MS, MOBAI_OPTION_KEYS, TOGGLE_TAP_HOLD_MS, type MobaiOptions } from './options.ts';
 import { maskPng, readPngSize } from './png.ts';
 import { DevicePool, type SlotBinding } from './pool.ts';
 import { matchSelector } from './selector.ts';
+
+/** The hold a tap on this node needs: a switch or checkbox flips only on a held touch. */
+function toggleHold(entry: NodeBinding): number | undefined {
+  const role = entry.node.role;
+  return role === 'switch' || role === 'checkbox' ? TOGGLE_TAP_HOLD_MS : undefined;
+}
 
 /** Action data only: a located reference never retains the whole projection. */
 interface NodeBinding {
@@ -646,7 +652,7 @@ export class MobaiSurface {
     await this.command(`perform ${action.kind}`, async (client, device) => {
       switch (action.kind) {
         case 'tap':
-          return client.tap(device, this.tapPoint(target, true), signal);
+          return client.tap(device, this.tapPoint(target, true), signal, toggleHold(target));
         case 'doubleTap':
           return client.doubleTap(device, this.tapPoint(target), signal);
         case 'longPress':
@@ -671,7 +677,7 @@ export class MobaiSurface {
           const checked = target.node.states?.checked;
           if (checked === undefined) throw unsupported(`the tree does not say whether node ${target.id} is checked; tap it instead`);
           if (checked === (action.kind === 'check')) return;
-          return client.tap(device, this.tapPoint(target, true), signal);
+          return client.tap(device, this.tapPoint(target, true), signal, toggleHold(target));
         }
         case 'press':
           return this.pressKeyOn(client, device, target, action.key, signal);
@@ -909,9 +915,10 @@ export class MobaiSurface {
   }
 
   /**
-   * Wipes an app's data. Android clears the package in place. iOS has no
-   * per-app wipe, so the build is reinstalled when the target names one;
-   * without a build there is nothing to reinstall from.
+   * Wipes an app's data. Android clears the package in place, and so does an
+   * iOS simulator on the host's own computer. An iPhone has no per-app wipe,
+   * so the build is reinstalled when the target names one; without a build
+   * there is nothing to reinstall from.
    */
   async clearAppState(app: string, signal: AbortSignal): Promise<void> {
     if (this.platform === 'android') {
@@ -920,10 +927,16 @@ export class MobaiSurface {
       return;
     }
     const build = this.app.appPath;
-    if (build === undefined) {
-      throw unsupported('iOS cannot clear one app\'s data in place; name the build with the target\'s `app.appPath` so the engine can reinstall it, or uninstall and install it in the test');
-    }
     await this.command('clear app state', async (client, device) => {
+      try {
+        await client.clearAppState(device, app, signal);
+        return;
+      } catch (error) {
+        if (!(error instanceof EngineError) || error.code !== 'UNSUPPORTED_CAPABILITY') throw error;
+      }
+      if (build === undefined) {
+        throw unsupported('this iOS device cannot clear one app\'s data in place; name the build with the target\'s `app.appPath` so the engine can reinstall it, or uninstall and install it in the test');
+      }
       await client.uninstallApp(device, app, signal).catch(() => undefined);
       await client.installApp(device, path.resolve(this.projectRoot, build), signal);
     }, signal);

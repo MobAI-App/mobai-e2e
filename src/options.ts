@@ -121,3 +121,10 @@ export const MOBAI_OPTION_KEYS: readonly string[] = Object.keys({
 export const DEFAULT_TRANSITION_MS = 500;
 export const DEFAULT_SETTLE_MS = 150;
 export const DEFAULT_LONG_PRESS_MS = 1_000;
+/**
+ * How long a tap on a switch or checkbox holds the touch. An iOS switch ignores
+ * the host's brief default tap about half the time; 50 ms flips it every time.
+ * Other taps stay brief: React Native hands a longer touch to the scroll view
+ * around a button and cancels the press.
+ */
+export const TOGGLE_TAP_HOLD_MS = 50;
