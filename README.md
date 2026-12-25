@@ -16,7 +16,7 @@ Physical devices, local testing, and single-device runs work on the Free plan. P
 ## Quick start
 
 ```bash
-npm install -D e2e @mobai-app/e2e
+npm install -D e2e@0.26 @mobai-app/e2e
 ```
 
 Configure iOS and Android targets:
